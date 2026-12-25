@@ -70,7 +70,7 @@
 
 ### 构建和发布桌面软件
 
-Windows x64、PowerShell 7、.NET Framework 4.x 编译器、Python 3.11+ x64、PyInstaller 6、Node.js、Edge、Playwright、Git 与 GitHub CLI。构建使用仓库内带校验的 Microsoft WebView2 SDK 文件。可在项目目录安装开发依赖。
+Windows x64、PowerShell 7、.NET Framework 4.x 编译器、Python 3.11+ x64、PyInstaller 6、Node.js 24、Edge、Playwright、Git 与 GitHub CLI。构建使用仓库内带校验的 Microsoft WebView2 SDK 文件。可在项目目录安装开发依赖。
 
 ```powershell
 python -m pip install "PyInstaller>=6,<7"

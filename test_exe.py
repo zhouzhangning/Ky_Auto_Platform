@@ -13,59 +13,91 @@ import tempfile
 import time
 
 CDP = r"""
-const {chromium}=require(process.env.RELAY_PLAYWRIGHT || 'playwright');
 const [port,root,phase,repo]=process.argv.slice(1);
 const remote=repo!=='example/relay-fixture';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{
- const url='http://127.0.0.1:'+port;
- const end=Date.now()+45000;
- while(Date.now()<end){
+const deadline=Date.now()+45000;
+async function target(){
+ while(Date.now()<deadline){
    try {
-    const tabs=await (await fetch(url+'/json/list')).json();
-    if(tabs.some(t=>t.url.startsWith('https://relay.invalid/index.html'))) break;
-   } catch {}
+    const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+    const page=tabs.find(t=>t.url==='https://relay.invalid/index.html'&&t.webSocketDebuggerUrl);
+    if(page){
+     const address=new URL(page.webSocketDebuggerUrl);
+     if(!['127.0.0.1','localhost'].includes(address.hostname)||address.port!==port||address.protocol!=='ws:')throw Error('Not loopback');
+     return address;
+    }
+   }catch{}
    await sleep(250);
  }
- const browser=await chromium.connectOverCDP(url,{timeout:5000});
- const page=browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().startsWith('https://relay.invalid/index.html'));
- if(!page) throw Error('Missing Relay WebView');
- page.setDefaultTimeout(12000);
- const el=s=>page.locator(s+':visible').first();
+ throw Error('The application WebView2 page was not reachable');
+}
+(async()=>{
+ // Attach to the WebView target directly. Older WebView2 versions need not expose a browser context.
+ const socket=new WebSocket(await target());
+ await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=()=>reject(Error('WebView2 socket failed'))});
+ let seq=0;
+ async function evaluate(expression){
+  return new Promise((resolve,reject)=>{
+   const id=++seq,timer=setTimeout(()=>reject(Error('WebView2 did not respond')),5000);
+   socket.onmessage=event=>{
+    const answer=JSON.parse(event.data);
+    if(answer.id!==id)return;
+    clearTimeout(timer);
+    if(answer.error||answer.result.exceptionDetails)return reject(Error('WebView2 evaluation failed: '+JSON.stringify(answer.error||answer.result.exceptionDetails).slice(0,200)));
+    resolve(answer.result.result.value);
+   };
+   socket.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,returnByValue:true}}));
+  });
+ }
+ const q=JSON.stringify;
+ const elem=s=>'document.querySelector('+q(s)+')';
+ async function waitFor(s,timeout=15000){
+   for(const end=Date.now()+timeout;Date.now()<end;){
+    if(await evaluate('Boolean('+elem(s)+'?.getClientRects().length)'))return;
+    await sleep(120);
+   }
+   throw Error('Missing visible element '+s);
+ }
+ async function text(s){await waitFor(s);return evaluate(elem(s)+'.innerText')}
+ async function click(s){await waitFor(s);await evaluate(elem(s)+'.click()')}
+ async function fill(s,v){
+  await waitFor(s);
+  await evaluate('((e,v)=>{e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}));})('+elem(s)+','+q(v)+')');
+ }
  try{
   if(phase==='bind'){
-   await el('button[data-do=add]').click();
-   await el('input[name=root]').fill(root);
-   await el('.selected-repo').waitFor();
+   await click('.welcome button[data-do=add]');
+   await fill('input[name=root]',root);
    const alias=remote?'origin':'team.dev';
-   if(!(await el('.selected-repo').innerText()).includes(alias)) throw Error('Wrong alias');
-   if(await page.locator('input[name=remote]').count()) throw Error('Unexpected remote input');
-   if(remote&&!(await el('.worklocation').innerText()).includes('.relay-work')) throw Error('Wrong work folder');
-   await el('[name=targets]').fill('desktop:relay-fixture');
-   if(await el('input[name=name]').count()) await el('input[name=name]').fill('中文验收');
-   await el('[data-do=bind]').click();
+   if(!(await text('.selected-repo')).includes(alias)) throw Error('Wrong alias');
+   if(await evaluate('!!document.querySelector("input[name=remote]")')) throw Error('Unexpected remote input');
+   if(remote&&!(await text('.worklocation')).includes('.relay-work')) throw Error('Wrong work folder');
+   await fill('[name=targets]','desktop:relay-fixture');
+   await fill('input[name=name]','中文验收');
+   await click('[data-do=bind]:enabled');
   }
-  const item=el('#side [data-do=project][data-v="'+repo+'"]');
-  await item.waitFor();
-  if(!(await item.innerText()).includes('中文验收')) throw Error('Chinese name not displayed');
+  const name=await text('#side [data-do=project][data-v="'+repo+'"]');
+  if(!name.includes('中文验收'))throw Error('Chinese name not displayed');
   if(remote){
    if(phase==='bind'){
-    await el('button[data-do=new]').click();
-    await el('input[name=title]').fill('只读远端验收');
-    await el('button[data-do=create]').click();
+    await click('#header button[data-do=new]');
+    await fill('input[name=title]','只读远端验收');
+    await click('button[data-do=create]');
    }
-   await el('.result.dev').waitFor({timeout:65000});
-   if(!(await el('.detail-scroll h2').innerText()).includes('只读远端验收')) throw Error('Task not restored');
-   await el('button[data-do=review]').click();
-   await page.getByText('此工作区尚无新提交。').waitFor();
-   if(await el('[data-do=submit]').count()) throw Error('Unexpected submit button');
-   await el('button[data-do=close]').click();
+   await waitFor('.result.dev',65000);
+   if(!(await text('.detail-scroll h2')).includes('只读远端验收')) throw Error('Task not restored');
+   await click('button[data-do=review]');
+   await waitFor('dialog[open] .notice');
+   if(!(await text('dialog[open]')).includes('此工作区尚无新提交。')) throw Error('Missing empty diff warning');
+   if(await evaluate('!!document.querySelector("[data-do=submit]")'))throw Error('Unexpected submit button');
+   await click('dialog[open] button[data-do=close]');
   }
-  console.log(phase, 'OK', await item.innerText());
- } catch(e){
-  console.error((await page.locator('body').innerText()).slice(-900));
+  console.log(phase,'OK',name);
+ }catch(e){
+  console.error(await evaluate('document.body.innerText.slice(-750)'));
   throw e;
- } finally { await browser.close(); }
+ }finally{socket.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
 """
 
