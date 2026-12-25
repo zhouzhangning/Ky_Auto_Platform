@@ -19,7 +19,7 @@ function request(action,data={}){
 }
 function storePref(k,v){try{localStorage.setItem('relay.'+k,v)}catch{}}
 function pref(k,d){try{return localStorage.getItem('relay.'+k)??d}catch{return d}}
-const EMPTY=()=>({projects:[],tasks:[],warnings:[],git:'',gh:'',home:'',appVersion:'1.0.0'});
+const EMPTY=()=>({projects:[],tasks:[],warnings:[],git:'',gh:'',home:'',appVersion:'1.0.1'});
 let real=EMPTY(),demoData, demo=false, section='home',scope='',activeId='',filter='all',query='',sortNew=true,tab='process',
     loading=false, lastRead='', bootError='', compact=pref('compact','0')==='1', theme=pref('theme','light'),watchOn=pref('watch','1')==='1',
     paused=new Set(),inFlight=new Set(),seen=new Map(),toastTimer;
@@ -35,7 +35,7 @@ function date(t,full=false){
  return d.toDateString()===now.toDateString()?shortTime(d):d.getFullYear()===now.getFullYear()?part:`${d.getFullYear()}-${part}`;
 }
 const STATES={
- READY:['dev','开发中'],WAIT_REVIEW:['review','待验收'],WAIT_COMMIT:['run','等待提交'],WAIT_RUN:['run','等待触发'],RUNNING:['run','发布中'],
+ SKIPPED:['bad','发布已跳过'],READY:['dev','开发中'],WAIT_REVIEW:['review','待验收'],WAIT_COMMIT:['run','等待提交'],WAIT_RUN:['run','等待触发'],RUNNING:['run','发布中'],
  VERIFIED:['done','已验证'],UNVERIFIED:['bad','待核实'],FAILED:['bad','发布失败'],CLOSED:['closed','已关闭'],UNKNOWN:['bad','状态未知'],
  CHANGED:['bad','提交已变更'],AMBIGUOUS:['bad','多条运行'],CREATING:['bad','创建待核实'],PUSH_UNCERTAIN:['bad','推送待确认'],PR_UNCERTAIN:['bad','送审待确认']};
 const GROUPS=[['all','全部迭代','Layers'],['dev','开发中','CodeXml'],['review','待验收','GitPullRequest'],['run','发布中','Rocket'],['bad','需处理','CircleAlert'],['done','已验证','CircleCheck']];
@@ -143,6 +143,7 @@ function board(){
  </div></div>`;
 }
 const detailText={
+ SKIPPED:'GitHub 跳过了这次发布。请检查工作流触发条件和仓库变量，核实本次是否需要上线。',
  PUSH_UNCERTAIN:'推送结果不明。请先查询现有审核单和远端任务分支。若确认上次未完成，可重新核对提交后送审。',
  PR_UNCERTAIN:'创建审核单时未返回结果。请在 GitHub 检查该任务分支，必要时手动建立 PR 后查询，避免重复提交。',
  CREATING:'工作区创建中断，请先检查任务目录和 Git 工作树，再决定是否新建。',
@@ -154,7 +155,8 @@ const detailText={
 function details(t){
  const p=project(t.repo),g=group(t),idx=g==='dev'?0:g==='review'?1:t.state==='VERIFIED'?4:t.state==='UNVERIFIED'?3:t.merge||t.run_id?2:1;
  const pathBtns=btn('openWork','FolderOpen','工作目录','outline',t.id)+ib('copyWork','Copy','复制目录路径',t.id);
- const msg=detailText[t.state]||t.message||'请先检查工作目录和云端状态。';
+ const msg=t.repo==='zhouzhangning/ky_auto_platform'&&t.workflow==='release.yml'&&['WAIT_RUN','SKIPPED'].includes(t.state)?
+ '自动发布需要开启 RELAY_AUTO_RELEASE 并将 VERSION 的变更合入 main。手动发布的结果请在 GitHub Releases 查看。':detailText[t.state]||t.message||'请先检查工作目录和云端状态。';
  const canWatch=pending(t)&&!demo, watching=canWatch&&watchOn&&!paused.has(t.id);
  const act=g==='dev'?btn('handoff','Terminal','复制 Codex 指令','outline',t.id)+btn('review','GitPullRequest','检查并送审','primary',t.id):
    g==='review'?btn('review','GitCommitHorizontal','核对变更','outline',t.id)+btn('pr','ExternalLink',demo?'模拟验收合并':'在 GitHub 验收','primary',t.id):

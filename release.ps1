@@ -17,9 +17,9 @@ function Confirm-RelaySource([string]$commit) {
     $remote = gh api "repos/$repo/commits/main" --jq .sha
     Assert-RelayExit '读取远端 main'
     if ($commit -cne $remote) { throw '本地提交与目标仓库 main 不一致。' }
-    $tagInfo = git ls-remote "https://github.com/$repo.git" "refs/tags/$tag"
+    $tagInfo = gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref'
     Assert-RelayExit '核对版本标签'
-    if ($tagInfo) { throw '此版本已存在，请勿覆盖。' }
+    if (@($tagInfo) -ccontains "refs/tags/$tag") { throw '此版本已存在，请勿覆盖。' }
 }
 Push-Location -LiteralPath $PSScriptRoot
 try {

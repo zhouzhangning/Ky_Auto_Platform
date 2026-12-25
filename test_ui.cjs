@@ -9,16 +9,32 @@ const page=await browser.newPage({offline:true,viewport:{width:1370,height:824}}
 const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});page.on('console',m=>{if(m.type()==='error')console.log(m.text())});
 await page.addInitScript(()=>{
 let receive;
-const mock={projects:[],tasks:[],warnings:[],home:'D:\\Relay',git:'git.exe',gh:'gh.exe',appVersion:'1.0.0'};
+const mock={projects:[],tasks:[],warnings:[],home:'D:\\Relay',git:'git.exe',gh:'gh.exe',appVersion:'1.0.1'};
+const one={name:'team.dev',repo:'abc/demo',error:''},two={name:'origin',repo:'abc/fork',error:''};
 window.chrome.webview={addEventListener(e,fn){receive=fn},postMessage(m){
-const result=m.action==='snapshot'?mock:m.action==='info'?{root:'D:\\demo',repo:'abc/demo',default_base:'main',workflows:['deploy.yml']}:
- m.action==='bind'?m.data:m.action==='pickFolder'?{path:'D:\\demo'}:{ok:true};setTimeout(()=>receive({data:{id:m.id,result,ok:true}}),20)}}
+const {root,remote}=m.data;
+const result=m.action==='snapshot'?mock:m.action==='remotes'?{root,remotes:root.endsWith('empty')?[]:root.endsWith('multi')?[one,two,{name:'bad',error:'不可用'}]:[one]}:
+ m.action==='info'?{root,repo:remote==='origin'?two.repo:one.repo,work_parent:'D:\\Relay\\work',default_base:'main',workflows:['checks.yml','deploy.yml']}:
+ m.action==='scan'?{candidates:[{name:'demo',root:'D:\\demo',workflows:['checks.yml','deploy.yml']}]}:
+ m.action==='bind'?m.data:m.action==='pickFolder'?{path:'D:\\demo'}:{ok:true};setTimeout(()=>receive({data:{id:m.id,result,ok:true}}),root?.endsWith('slow')?850:20)}}
 });
 await page.goto(url);
 const act=(k,v)=>page.locator('[data-do="'+k+'"]'+(v===undefined?'':'[data-v="'+v+'"]')).first().click();
 const snap=name=>page.screenshot({path:'.build/'+name+'.png'});
 await page.waitForSelector('.welcome');await snap('home');
-await act('add');await act('pick');await page.waitForTimeout(120);await act('identify');await page.waitForSelector('[name="targets"]');await snap('bind');
+await act('add');const root=page.locator('[name=root]'),save=page.locator('[data-do=bind]');
+assert.equal(await page.locator('input[name=remote]').count(),0);assert.ok(await save.isDisabled());
+await root.fill('https://github.com/example/app');await page.getByText(/这里需要电脑/).waitFor();
+await root.fill('D:\\empty');await page.getByText(/没有 Git 远程/).waitFor();
+await root.fill('D:\\slow');await page.waitForTimeout(470);await root.fill('D:\\multi');
+await page.waitForSelector('[name=remoteChoice]');await page.waitForTimeout(500);assert.ok(await save.isDisabled());await snap('multi');
+assert.equal(await page.locator('option:disabled').count(),1);
+await page.selectOption('[name=remoteChoice]','1');await page.getByText('abc/fork',{exact:true}).waitFor();assert.ok(await save.isEnabled());
+await page.selectOption('[name=workflow]','checks.yml');await page.getByText(/仅通过测试/).waitFor();
+await page.selectOption('[name=remoteChoice]','');assert.ok(await save.isDisabled());
+await act('scan');await act('usePath');await page.getByText('abc/demo',{exact:true}).waitFor();
+await act('close');await act('add');await act('pick');await page.waitForSelector('[name="targets"]');await snap('bind');
+assert.ok((await page.innerText('.selected-repo')).includes('team.dev'));assert.equal(await page.inputValue('[name=workflow]'),'deploy.yml');
 await page.fill('[name="targets"]','pages:demo');await act('bind');await page.waitForSelector('.board');
 await act('space');await act('demo');await page.waitForSelector('.result.review');await page.waitForTimeout(280);await snap('desk');await act('pr');await page.waitForSelector('.result.run');
 await page.locator('.dactions [data-do="status"]').click();await page.waitForSelector('.result.done');await act('new');

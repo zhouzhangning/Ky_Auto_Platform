@@ -86,6 +86,10 @@ class TestReleaseProbe(unittest.TestCase):
                     return {"total_count": len(records), "jobs": records}
         self.fail(f"Unexpected API request: {path}")
 
+    def test_skipped_workflow_is_not_a_verified_release(self):
+        self.runs = [run_record(conclusion="skipped")]
+        self.assertEqual(ship.probe(self.task), "SKIPPED")
+
     def test_missing_push_run_waits_without_claiming_success(self):
         self.runs = []
         self.assertEqual(ship.probe(self.task), "WAIT_RUN")
@@ -104,7 +108,7 @@ class TestReleaseProbe(unittest.TestCase):
                 self.assertEqual(task["run_id"], 123)
 
     def test_failed_run_overrides_successful_steps(self):
-        for conclusion in ("failure", "cancelled", "timed_out", "skipped"):
+        for conclusion in ("failure", "cancelled", "timed_out"):
             with self.subTest(conclusion=conclusion):
                 self.runs = [run_record(conclusion=conclusion)]
                 self.assertEqual(ship.probe(dict(self.task)), "FAILED")

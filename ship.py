@@ -106,19 +106,37 @@ def common(root):
     return Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
 
 
+# Sensitive-looking names must not be echoed even when they are syntactically
+# valid ref names. Never return the actual URL to the desktop renderer.
+_TOKEN_HINT = re.compile(r"(?:gh[pousr]_|github_pat_|glpat-)", re.IGNORECASE)
+
+
+def valid_remote_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 256
+            and not _TOKEN_HINT.search(name)
+            and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", part)
+                    and ".." not in part and not part.endswith((".", ".lock"))
+                    for part in name.split("/")))
+
+
 def parse_remote(url):
     match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)("
                          + REPO + r")/?", url, re.IGNORECASE)
-    require(match, "只接受没有内嵌凭据的标准 GitHub.com HTTPS 或 SSH 远程。")
+    require(match and not _TOKEN_HINT.search(url),
+            "请使用不含凭据的 GitHub.com HTTPS 或 SSH 地址。")
     repo = match[1].removesuffix(".git")
     require(repo.split("/")[1] not in ("", ".", ".."), "仓库标识无效。")
     return repo.lower()
 
 
 def remote_repo(root, remote):
-    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", remote), "远程名称无效。")
-    urls = git(root, "remote", "get-url", "--all", remote).splitlines()
-    push = git(root, "remote", "get-url", "--push", "--all", remote).splitlines()
+    require(valid_remote_name(remote),
+            "请选择本地 Git 远程名称（如 origin）。可用 git remote 查看名称，无需填写仓库网址。")
+    try:
+        urls = git(root, "remote", "get-url", "--all", remote).splitlines()
+        push = git(root, "remote", "get-url", "--push", "--all", remote).splitlines()
+    except Stop as exc:
+        raise Stop("无法读取该远程，请用 git remote 确认名称和地址后重新识别。") from exc
     require(len(urls) == len(push) == 1, "要求唯一的抓取和推送地址。")
     repo = parse_remote(urls[0])
     require(repo == parse_remote(push[0]), "推送和抓取地址不属于同一仓库。")
@@ -205,17 +223,50 @@ def info(root, remote):
                                for p in registry()))
 
 
+def work_parents():
+    # Only these locations can contain a task. Never derive a parent from a task file.
+    return HOME / "work", HOME.parent / (HOME.name + ".relay-work")
+
+
+def _direct(path):
+    try:
+        require(path.resolve() == path, "工作区或任务记录路径发生跳转，请核对目录。")
+    except (OSError, RuntimeError) as exc:
+        raise Stop("无法核实工作区或任务记录路径，请检查目录权限和链接。") from exc
+    return path
+
+
+def work_parent(root):
+    """Choose the new task location without changing existing records or creating folders."""
+    root = Path(root).resolve()
+    normal, sibling = work_parents()
+    parent = sibling if root == HOME else normal
+    require(not parent.is_relative_to(root),
+            "数据目录位于项目内部。请将 SHIP_HOME 指向仓库外的独立目录，重启后重新接入。")
+    require(not parent.exists() or parent.is_dir(), "工作区位置已被文件占用，请检查工作目录。")
+    return _direct(parent)
+
+
+def task_file(key):
+    require(isinstance(key, str) and re.fullmatch(KEY, key), "无效的任务编号。")
+    return _direct(HOME / "state" / "tasks" / (key + ".json"))
+
+
 def record(work):
-    work = Path(work).resolve()
-    require(work.parent == (HOME / "work").resolve() and re.fullmatch(KEY, work.name),
+    work = Path(work).absolute()
+    require(work.parent in work_parents() and re.fullmatch(KEY, work.name),
             "请使用 start 返回的独立任务路径。")
-    return HOME / "state" / "tasks" / (work.name + ".json")
+    _direct(work)
+    return task_file(work.name)
 
 
 def load_task(work):
     task = read(record(work))
     require(isinstance(task, dict) and isinstance(task.get("work"), str)
             and Path(task["work"]) == Path(work).resolve(), "任务目录和记录不匹配。")
+    if Path(task["work"]).parent != HOME / "work":
+        require(isinstance(task.get("root"), str) and Path(task["root"]) == HOME,
+                "外部工作区只能用于数据目录所在的项目。")
     return task
 
 
@@ -241,7 +292,7 @@ def validate_work(task):
 
 def start(root):
     root = root_at(root)
-    if root.parent == (HOME / "work").resolve() and re.fullmatch(KEY, root.name):
+    if root.parent in work_parents() and re.fullmatch(KEY, root.name):
         task = load_task(root)
         validate_work(task)
         return task
@@ -250,11 +301,16 @@ def start(root):
     p = profiles[0]
     require(remote_repo(root, p["remote"]) == p["repo"], "远程已改变。")
     key = "t-" + uuid.uuid4().hex[:12]
-    folder, branch = HOME / "work" / key, "codex/" + key
+    folder, branch = work_parent(root) / key, "codex/" + key
     require(branch != p["base"], "任务分支与基线相同，请重试。")
     require(not folder.exists() and not root.is_relative_to(folder)
             and not folder.is_relative_to(root), "任务目录必须位于项目外部。")
-    folder.parent.mkdir(parents=True, exist_ok=True)
+    require(not record(folder).exists(), "任务编号已存在，请重试。")
+    try:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise Stop(f"无法创建工作区 {folder.parent}，请检查目录权限。") from exc
+    _direct(folder.parent)
     require(not git(root, "branch", "--list", branch), "任务名重复，请重试。")
     # Never advance origin/main or touch FETCH_HEAD in the caller's checkout.
     git(root, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
@@ -298,6 +354,8 @@ def probe(t):
     t["run_url"] = f"https://github.com/{t['repo']}/actions/runs/{t['run_id']}"
     if row["status"] != "completed":
         return "RUNNING"
+    if row["conclusion"] == "skipped":
+        return "SKIPPED"
     if row["conclusion"] != "success":
         return "FAILED"
     proof = collections.defaultdict(list)
@@ -434,6 +492,7 @@ def refresh(t):
     return probe(t)
 
 LABEL = dict(READY="工作区已就绪", CREATING="工作区待核实", WAIT_REVIEW="等待验收合并",
+             SKIPPED="已跳过发布，检查工作流条件与版本号",
              WAIT_RUN="已合并，尚未确认工作流触发", WAIT_COMMIT="合并提交待确认",
              RUNNING="云端执行中", FAILED="工作流未成功，核查各目标实际状态",
              VERIFIED="本次工作流已通过全部约定的线上核验", UNVERIFIED="缺少有效线上核验，不能确认发布",

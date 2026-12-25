@@ -36,7 +36,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   if(phase==='bind'){
    await el('button[data-do=add]').click();
    await el('input[name=root]').fill(root);
-   await el('[data-do=identify]').click();
+   await el('.selected-repo').waitFor();
+   const alias=remote?'origin':'team.dev';
+   if(!(await el('.selected-repo').innerText()).includes(alias)) throw Error('Wrong alias');
+   if(await page.locator('input[name=remote]').count()) throw Error('Unexpected remote input');
+   if(remote&&!(await el('.worklocation').innerText()).includes('.relay-work')) throw Error('Wrong work folder');
    await el('[name=targets]').fill('desktop:relay-fixture');
    if(await el('input[name=name]').count()) await el('input[name=name]').fill('中文验收');
    await el('[data-do=bind]').click();
@@ -126,7 +130,7 @@ def main():
         exe = Path(shutil.copy2(src, temp / "发布助手.exe"))
         git = temp / "中文验收"
         git.mkdir()
-        data = temp / "data"
+        data = git if args.read_public else temp / "data"
         hooks = temp / "hooks"
         hooks.mkdir()
         env = {k:v for k,v in os.environ.items() if not k.upper().startswith(("GIT_", "GH_", "WEBVIEW2_"))}
@@ -139,7 +143,7 @@ def main():
                             "https://github.com/zhouzhangning/Ky_Auto_Platform.git",str(git)],
                            cwd=temp,env=env,check=True,timeout=120)
         else:
-            for params in (["init","-b","main"],["remote","add","origin","https://github.com/example/relay-fixture.git"]):
+            for params in (["init","-b","main"],["remote","add","team.dev","https://github.com/example/relay-fixture.git"]):
                 subprocess.run(["git",*params],cwd=git,env=env,check=True)
             workflow = git / ".github/workflows/deploy.yml"
             workflow.parent.mkdir(parents=True)
@@ -157,7 +161,8 @@ def main():
                 assert len(profiles)==1 and profiles[0]["repo"]==repo
                 assert profiles[0]["targets"]==["desktop:relay-fixture"]
                 if args.read_public:
-                    work, = (data/"work").iterdir()
+                    work, = (git.parent/(git.name+".relay-work")).iterdir()
+                    assert not (git/"work").exists()
                     sha = subprocess.check_output(["git","rev-parse","HEAD"],cwd=git,env=env)
                     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=work,env=env)==sha
                     print("Isolated worktree matches main", sha.decode().strip())

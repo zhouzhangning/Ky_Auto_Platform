@@ -34,25 +34,6 @@ function spaces(){
  modal('切换工作区',`<div class="choices">${choice('live','Monitor','本机工作区',real.projects.length+' 个已接入项目 · 数据保存在本机',!demo)+choice('demo','FlaskConical','演练空间','示例项目与版本，仅在本次运行中保留',demo)}</div>`);
 }
 const choice=(a,n,title,desc,on=false,v='')=>btn(a,'',`<span class="pr-icon">${ic(n,20)}</span><div class="grow"><b>${esc(title)}</b><p class="sub cut">${esc(desc)}</p></div>${ic(on?'Check':'ChevronRight')}`,'choice '+(on?'selected':''),v);
-function addProject(){
- if(demo)return modal('接入真实项目',note('项目登记功能在本机工作区使用。演练进度将保留至本次关闭软件。'),foot('goAdd','返回本机并接入'));
- discovered=null;
- modal('接入本地项目',`<p class="desc">选择 Git 仓库根目录，读取远程地址、主干和发布工作流。</p>
- <div class="row end gap"><div class="grow">${field('root','本地路径','','D:\\projects\\my-app','autofocus')}</div>${btn('pick','FolderOpen','浏览','outline inputbtn')}</div>
- ${field('remote','Git 远程','origin','','maxlength="64"')}
- <div class="divider"></div><div class="row between"><div><b>从多个项目中选择</b><p class="sub">只查找父目录下一层带工作流的仓库。</p></div>${btn('scan','FolderSearch','查找项目','outline')}</div><div id="found"></div>`,foot('identify','识别项目','','ArrowRight'),'wide','add');
-}
-function configure(d,remote){
- discovered={...d,remote};
- const best=d.workflows.find(x=>/deploy|release|cloudflare/i.test(x))||d.workflows[0];
- const nm=d.root.split(/[\\/]/).pop();
- modal('确认项目配置',`<div class="repohead">${ic('FolderGit2',22)}<div class="grow"><b>${esc(d.repo)}</b><div class="mono cut muted" title="${esc(d.root)}">${esc(d.root)}</div></div></div>
- ${field('name','项目名称',nm,'','maxlength="80"')}
- <div class="formgrid">${field('base','远端基线分支',d.default_base||'main')+item(`<select name="workflow">${opts(d.workflows.map(w=>[w,w]),best)}</select>`,'生产工作流')}</div>
- ${field('targets','部署目标','','例如 worker:my-api, pages:my-web','autocomplete="off"','按「类型:资源名」填写，小写英文、数字和连字符。多项用英文逗号分隔。')}
- ${note('登记后从指定基线创建新任务。请确认工作流监听主干推送，并按使用指南配置每个目标的核验步骤。')}`,
- btn('add','ArrowLeft','重新选择','plain muted')+btn('bind','Check','保存并接入','primary'),'wide','bind');
-}
 const versionParts=s=>/^v?(\d+)\.(\d+)\.(\d+)$/i.exec(s||'')?.slice(1).map(Number);
 function suggest(repo,level=2){
  const vs=db().tasks.filter(t=>t.repo===repo).map(t=>versionParts(t.version)).filter(Boolean).sort((a,b)=>b[0]-a[0]||b[1]-a[1]||b[2]-a[2]);
@@ -97,7 +78,7 @@ function prefs(){
  ${item(`<select name="theme">${opts([['light','浅色'],['dark','深色'],['system','跟随系统']],theme)}</select>`,'外观')}
  <label class="toggle"><input type="checkbox" name="watch" ${watchOn?'checked':''}><span>自动追踪待验收和发布中的任务<small>仅在本机工作区打开时查询，暂停不会取消云端工作流。</small></span></label>
  <div class="keylist">${[['Git',real.git],['GitHub CLI',real.gh],['数据目录',real.home]].map(([l,t])=>`<div><small>${l}</small><code>${esc(t||'未检测到')}</code>${t?ib('copy','Copy','复制',t):''}</div>`).join('')}</div>
- <p class="sub">更新程序时先关闭窗口，再用新版替换同一位置的 EXE。保留 state 和 work 文件夹。更新不会自动合并或发布业务代码。</p>`,foot('savePrefs','保存设置'),'wide','settings');
+ <p class="sub">更新程序时先关闭窗口，再用新版替换同一位置的 EXE。保留 state、work 及仓库旁的 .relay-work 工作区。更新不会自动合并或发布业务代码。</p>`,foot('savePrefs','保存设置'),'wide','settings');
 }
 function help(){
  modal('使用指南',`<div class="guide">${[
@@ -235,24 +216,22 @@ async function action(a,v,b){
  }
  case 'add':addProject();return;
  case 'pick':{
-  const pick=await request('pickFolder');if(pick.path)$('[name="root"]').value=pick.path;return;
+  const pick=await request('pickFolder');if(pick.path){$('[name="root"]').value=pick.path;queueLookup(true)}return;
  }
  case 'scan':{
   const {path}=await request('pickFolder');if(!path)return;
+  clearLookup();$('[name="root"]').value='';
+  const scanId=lookup;
   const {candidates}=await request('scan',{folder:path});
+  if(!currentLookup(scanId))return;
   $('#found').innerHTML=candidates.map(c=>choice('usePath','FolderGit2',c.name,c.workflows.join(' · '),false,c.root)).join('')||'<p class="sub">未找到带 GitHub 工作流的仓库，请选择其他父目录。</p>';return;
  }
- case 'usePath':$('[name="root"]').value=v;
- case 'identify':{
-  const root=val('root'),remote=val('remote')||'origin';
-  if(!root)throw Error('请先选择项目根目录。');
-  const result=await request('info',{root,remote});
-  if(result.registered)throw Error('该项目已接入，请在项目库中查看。');
-  if(!result.workflows.length)throw Error('项目中没有 .github/workflows 工作流，请先配置主干发布流程。');
-  configure(result,remote);return;
- }
+ case 'usePath':$('[name="root"]').value=v;queueLookup(true);return;
+ case 'identify':queueLookup(true);return;
  case 'bind':{
+  if(!discovered)throw Error('请先选择有效的本地仓库。');
   const {root,remote,repo}=discovered;
+  dlg.querySelectorAll('input,select').forEach(x=>x.disabled=true);
   const targets=val('targets').split(/[\s，,]+/).filter(Boolean);
   if(!targets.length)throw Error('请填写至少一个实际发布目标。');
   const result=await request('bind',{root,remote,repo,targets,base:val('base'),workflow:val('workflow'),name:val('name')});
@@ -308,14 +287,16 @@ document.addEventListener('click',async ev=>{
   }
   fail(e)
  }
- finally{if(busy){frozen=false;b.disabled=false;b.classList.remove('busy');const waiting=$('#alert.waiting');if(waiting)waiting.textContent=''}}
+ finally{if(busy){frozen=false;if(a==='bind')dlg.querySelectorAll('input,select').forEach(x=>x.disabled=false);b.disabled=a==='bind'&&!discovered;b.classList.remove('busy');const waiting=$('#alert.waiting');if(waiting)waiting.textContent=''}}
 });
 dlg.addEventListener('cancel',ev=>{if(frozen)ev.preventDefault()});
-dlg.addEventListener('input',e=>{if(e.target.id==='quick')results(e.target.value.trim())});
-dlg.addEventListener('change',e=>{if(e.target.name==='repo'&&mode==='iteration'){$('[name="version"]').value=suggest(val('repo'),1);baseDesc()}});
+dlg.addEventListener('input',e=>{if(e.target.name==='root'&&mode==='add')queueLookup();if(e.target.id==='quick')results(e.target.value.trim())});
+dlg.addEventListener('change',e=>{if(mode==='add'&&e.target.name==='remoteChoice')selectRemote(e.target.value);
+ if(mode==='add'&&e.target.name==='workflow')workflowHint();
+ if(e.target.name==='repo'&&mode==='iteration'){$('[name="version"]').value=suggest(val('repo'),1);baseDesc()}});
 document.addEventListener('keydown',ev=>{
  if(frozen)return;
- if(dlg.open){if(ev.key==='Enter'&&ev.target.id==='quick')$('#results button')?.click();return}
+ if(dlg.open){if(ev.key==='Enter'&&ev.target.name==='root'&&!ev.isComposing){ev.preventDefault();queueLookup(true)}if(ev.key==='Enter'&&ev.target.id==='quick')$('#results button')?.click();return}
  if(ev.ctrlKey&&['k','n'].includes(ev.key.toLowerCase())){ev.preventDefault();if(ev.key.toLowerCase()==='k')quick();else iteration()}
 });
 setInterval(()=>{

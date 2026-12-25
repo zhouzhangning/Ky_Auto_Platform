@@ -10,7 +10,7 @@ import desktop_core
 
 VERSION = Path(__file__).with_name("VERSION").read_text(encoding="ascii").strip()
 WRITE = threading.Lock()
-ACTIONS = frozenset("snapshot info scan bind start rename status edit submit openFolder inspect baseline".split())
+ACTIONS = frozenset("snapshot info remotes scan bind start rename status edit submit openFolder inspect baseline".split())
 
 
 def process(request):

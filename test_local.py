@@ -172,3 +172,28 @@ class TestLocalWorktrees(unittest.TestCase):
         self.assertEqual(git(self.bare, "rev-parse", "refs/heads/main"), second_sha)
         self.assertEqual(git(self.bare, "for-each-ref", "--format=%(refname)", "refs/heads"),
                          "refs/heads/main")
+
+    def test_manage_own_repository_and_resume_by_task_id(self):
+        import desktop_core as ui
+
+        latest = self.advance("fresh version")
+        with patch.object(ship, "HOME", self.root):
+            ship.bind(self.root, "org/app", "origin", "main", "deploy.yml", ["worker:one"])
+            row = ui.handle("start", dict(repo="org/app", version="v1.0.1", title="自管理"))
+            work = Path(row["work"])
+            self.assertEqual(work.parent, self.root.parent / (self.root.name + ".relay-work"))
+            self.assertFalse((self.root / "work").exists())
+            self.assertEqual(git(work, "rev-parse", "HEAD"), latest)
+            self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.initial)
+            task = {"id": row["id"]}
+
+        # A new desktop session can find the task from its persisted id alone.
+        with patch.object(ship, "HOME", self.root):
+            self.assertEqual(ui.handle("snapshot", {})["tasks"][0]["work"], str(work))
+            self.assertEqual(ui.handle("inspect", task)["head"], latest)
+            self.assertEqual(ui.handle("status", task)["state"], "READY")
+            self.assertEqual(ui.handle("edit", dict(task, notes="再次打开"))["notes"], "再次打开")
+            self.assertEqual(ship.start(work)["notes"], "再次打开")
+            self.assertTrue(ui.handle("baseline", task)["current"])
+            self.assertEqual(git(self.bare, "for-each-ref", "--format=%(refname)", "refs/heads"),
+                             "refs/heads/main")

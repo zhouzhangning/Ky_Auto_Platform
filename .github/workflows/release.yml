@@ -1,0 +1,79 @@
+name: Relay Windows Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Create a GitHub Release after all tests pass
+        required: true
+        default: false
+  push:
+    branches: [main]
+    paths: [VERSION]
+permissions:
+  contents: read
+concurrency:
+  group: relay-windows-release
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: >-
+      github.repository == 'zhouzhangning/Ky_Auto_Platform' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.RELAY_AUTO_RELEASE == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install build and test tools
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check PyInstaller==6.21.0
+          if ($LASTEXITCODE) { throw 'Could not install PyInstaller' }
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.63.0
+          if ($LASTEXITCODE) { throw 'Could not install Playwright' }
+      - name: Test the complete package without publishing
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        shell: pwsh
+        run: ./release.ps1
+      - name: Test, package and publish this main commit
+        if: github.event_name == 'push' || inputs.publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./release.ps1 -Publish
+      - name: verify-live desktop:relay ${{ github.sha }}
+        if: github.event_name == 'push' || inputs.publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'v' + (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $name = "Relay-$tag-win-x64.exe"
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.draft -or $release.prerelease) { throw 'Release unavailable' }
+          $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha
+          if ($LASTEXITCODE -or $commit -cne $env:GITHUB_SHA) { throw 'Tag mismatch' }
+          $assets = @($release.assets | Where-Object name -CEQ $name)
+          if ($assets.Count -ne 1) { throw 'Missing executable' }
+          $local = @(Get-ChildItem -File ".build/release-*/$name")
+          if ($local.Count -ne 1) { throw 'Ambiguous local package' }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern $name --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          $sha = (Get-FileHash -LiteralPath (Join-Path $env:RUNNER_TEMP $name)).Hash
+          if ("sha256:$sha" -ne $assets[0].digest -or $sha -ne (Get-FileHash -LiteralPath $local[0].FullName).Hash) {
+            throw 'Download does not match the tested package'
+          }

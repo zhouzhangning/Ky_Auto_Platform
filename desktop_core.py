@@ -74,9 +74,11 @@ def _rename(profile, name):
 
 
 def _work(key):
-    ship.require(isinstance(key, str) and re.fullmatch(ship.KEY, key), "无效的任务编号。")
-    work = ship.HOME / "work" / key
-    ship.require(ship.record(work).stem == key, "任务对应的目录已改变。")
+    path = ship.task_file(key)
+    task = ship.read(path)
+    ship.require(isinstance(task, dict) and isinstance(task.get("work"), str), "任务目录记录无效。")
+    work = Path(task["work"])
+    ship.require(work.is_absolute() and ship.record(work) == path, "任务对应的目录已改变。")
     return work
 
 
@@ -150,10 +152,35 @@ def _scan(data):
     return {"candidates": sorted(candidates, key=lambda p: p["name"].casefold())}
 
 
+def _remotes(data):
+    """List local aliases only. Resolve and verify each independently without fetching."""
+    root = _folder(_text(data, "root", 32767))
+    try:
+        root = ship.root_at(root)
+        names = ship.git(root, "remote").splitlines()
+    except ship.Stop as exc:
+        raise ship.Stop("无法读取 Git 仓库，请选择包含 .git 的项目根目录并检查访问权限。") from exc
+    rows = []
+    for name in names:
+        if not ship.valid_remote_name(name):
+            rows.append(dict(name="", repo="", error="远程名称格式不受支持或可能包含凭据，已隐藏。"))
+            continue
+        try:
+            repo = ship.remote_repo(root, name)
+        except ship.Stop as exc:
+            rows.append(dict(name=name, repo="", error=str(exc)))
+        except UnicodeError:
+            rows.append(dict(name=name, repo="", error="无法读取远程地址，请检查 Git 配置的字符编码。"))
+        else:
+            rows.append(dict(name=name, repo=repo, error=""))
+    return {"root": str(root), "remotes": rows}
+
+
 def _info(data):
     root = _folder(_text(data, "root", 32767))
     remote = _text(data, "remote", default="origin")
     details = ship.info(root, remote)
+    details["work_parent"] = str(ship.work_parent(root))
     # A local symbolic reference is enough. Discovery must never fetch or push.
     prefix = f"refs/remotes/{remote}/"
     try:
@@ -188,7 +215,7 @@ def _start(data):
     profile = _profile(_text(data, "repo"))
     meta = _metadata(data)
     root = _folder(profile["root"])
-    ship.require(root.parent != (ship.HOME / "work").resolve(), "请从原项目目录创建迭代。")
+    ship.require(root.parent not in ship.work_parents(), "请从原项目目录创建迭代。")
     started = ship.start(root)
     with ship.locked(ship.record(started["work"]).stem):
         task = ship.load_task(started["work"])
@@ -258,6 +285,8 @@ def _action(action, data):
         return _snapshot()
     if action == "scan":
         return _scan(data)
+    if action == "remotes":
+        return _remotes(data)
     if action == "info":
         return _info(data)
     if action == "bind":
