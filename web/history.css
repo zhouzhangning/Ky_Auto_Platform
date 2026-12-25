@@ -1,0 +1,10 @@
+.loghead{margin:3px 0 24px}.logbar{margin-bottom:16px}.logbar select{width:auto;min-width:140px;max-width:31%;background:var(--paper);height:36px}.logbar .small{display:flex;align-items:center;gap:6px}.logbar .small .i{color:var(--good)}
+.loggrid{background:var(--paper);border:1px solid var(--line);border-radius:var(--rad);overflow:hidden;box-shadow:var(--shade)}
+.logrow{width:100%;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,2fr) 105px 98px 130px 16px;align-items:center;text-align:left;gap:12px;padding:15px 20px;border-top:1px solid var(--line);font-size:13px}
+.logrow>*{min-width:0}.logrow .cut{display:block}.logrow b{font-size:14px;font-weight:600}.logrow code,.logrow time,.logrow>.i{font-size:12px;color:var(--dim)}.logrow .grow code{color:var(--acText);margin-top:3px}.logrow .sub{margin-top:3px}
+.logtitle{background:var(--subtle);color:var(--dim);font-size:12px;border:0;padding-block:12px}
+button.logrow:hover{background:color-mix(in srgb,var(--alt) 55%,var(--paper))}.logempty{min-height:215px}
+#alert.feedback:not(:empty){color:var(--good)}.projectline .grow b{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.projectline .mono{max-width:70vw}
+#alert.waiting:not(:empty){color:var(--acText)}.logrow .sub{white-space:nowrap}
+@media(max-width:1180px){.logrow{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 102px 124px 16px;gap:8px;padding-inline:14px}.logsha{display:none}}
+@media(max-width:930px){.logbar select{min-width:100px}.logrow{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 92px 90px 14px}.loghead p{max-width:340px}}

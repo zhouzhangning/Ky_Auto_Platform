@@ -1,0 +1,26 @@
+name: Windows checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated Git and desktop regression tests
+        run: python -B -X utf8 -m unittest -v
+      - name: Check desktop JavaScript
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem -File web/*.js) {
+            node --check $file.FullName
+            if ($LASTEXITCODE) { throw "Invalid script" }
+          }

@@ -1,0 +1,24 @@
+# Local projects, credentials, worktrees and runtime data
+/state/
+/work/
+/cache/
+/.build/
+/Relay-*/
+/.codegraph/
+/.codex/
+/.agents/
+*.exe
+*.zip
+.env*
+*.pem
+*.key
+*.pfx
+*.log
+__pycache__/
+.venv/
+node_modules/
+*.py[cod]
+.vscode/
+.idea/
+*.local.*
+/方案与使用.md
