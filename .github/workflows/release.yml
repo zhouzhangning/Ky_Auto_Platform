@@ -21,7 +21,8 @@ jobs:
       github.repository == 'zhouzhangning/Ky_Auto_Platform' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.RELAY_AUTO_RELEASE == 'true')
-    runs-on: windows-latest
+    # WebView2 automation intermittently fails on the 2025 image (actions/runner-images#14738).
+    runs-on: windows-2022
     timeout-minutes: 20
     permissions:
       contents: write
